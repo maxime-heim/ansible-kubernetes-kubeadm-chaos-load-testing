@@ -20,7 +20,7 @@ Cluster Kubernetes homelab déployé sur Proxmox via Terraform et Ansible. Aucun
 | Monitoring | Prometheus + Grafana | Métriques cluster, de PetClinic et des tests de charge |
 | Application de test | Spring PetClinic Microservices | Cible des tests (chart Helm, MySQL, 2 pods par service) |
 | Test de charge | k6 + k6-operator | Scénarios en JavaScript lancés dans le cluster (`TestRun`) |
-| Chaos testing | Chaos Mesh | Pannes injectées dans PetClinic : pods, réseau, CPU, JVM |
+| Chaos testing | Chaos Mesh | Pannes injectées dans PetClinic : pods, réseau, CPU |
 
 ## Topologie
 
@@ -200,6 +200,7 @@ Les `TestRun` et les expériences ne sont **pas** synchronisés par Argo CD. Ils
 - **k6 cible le Service `api-gateway`**, sans passer par Traefik. On mesure ainsi PetClinic seul. Pour inclure l'ingress : `K6_ARGS="-e BASE_URL=https://petclinic.homelab.local"`.
 - **Chaos Mesh ne peut injecter que dans les namespaces annotés** `chaos-mesh.org/inject: enabled` (`enableFilterNamespace`). Argo CD pose cette annotation sur `petclinic` uniquement. Un sélecteur erroné ne peut donc pas casser `kube-system` ou Longhorn.
 - **Aucun secret dans Git.** Les mots de passe MySQL sont générés par `make petclinic-secret`. Le jeton du dashboard Chaos Mesh est demandé à l'API par `make chaos-token`, il expire au bout de 8 heures.
+- **Les VMs ont un CPU de type `x86-64-v2-AES`** (`terraform/main.tf`). Avec le type par défaut de Proxmox, `qemu64`, MySQL 8.4 s'arrête aussitôt : `Fatal glibc error: CPU does not support x86-64-v2`.
 - **Toutes les versions sont épinglées** : charts, images (`grafana/k6:2.4.0`, PetClinic `4.1.2`, `mysql:8.4.13`, `pause:3.10.1`), commit du chart PetClinic et du dépôt de configuration.
 
 ### Budget de ressources
@@ -251,29 +252,37 @@ make demo EXPERIMENT=pod-kill-customers             # charge constante, panne ap
 | `stress` | `ramping-arrival-rate` | 5 → `MAX_RATE` (60) sessions/s en 10 min | p95 < 2 s, erreurs < 5 %, < 100 itérations abandonnées |
 | `soak` | `constant-arrival-rate` | `RATE` (5) sessions/s pendant `DURATION` (30 min) | p95 < 800 ms, erreurs < 1 % |
 
-Une session consulte des données dans 80 % des cas : vétérinaires, propriétaires, puis le détail d'un propriétaire agrégé par la gateway. Dans 20 % des cas, elle enregistre : nouveau propriétaire, animal, visite, puis vérification que la visite apparaît. Toutes les données sont générées, aucun identifiant n'est codé en dur.
+Une session consulte des données dans 80 % des cas : vétérinaires, puis le détail d'un propriétaire, agrégé par la gateway. Dans 20 % des cas, elle enregistre : nouveau propriétaire, animal, visite, puis vérification que la visite apparaît. Toutes les données sont générées, aucun identifiant n'est codé en dur.
+
+La liste complète des propriétaires n'est lue qu'une fois par `setup()`, avant le test, puis dans 1 % des sessions (`OWNER_LIST_RATIO`). Elle n'est pas paginée et grossit à chaque enregistrement : 4 209 propriétaires, soit 977 Ko et 2 à 5 s sans charge, après quelques soaks. Lue à chaque session, ou à la première session de chaque VU, elle devenait le goulot d'étranglement et faisait échouer l'état stable avant toute panne.
 
 ### Lecture des résultats
 
 - **Terminal** : `make load-run` affiche le résumé de k6, puis `PASS` ou `FAIL`. Le code de sortie de k6 est 0 si tous les seuils sont tenus, 99 sinon.
-- **Grafana → « PetClinic - load & chaos »** : la charge et la latence vues par k6, les requêtes et les 5xx vues par chaque service, les pods disponibles et le CPU. Les périodes d'expérience apparaissent en bandes rouges sur tous les panneaux. La variable « Test » filtre sur un `testid`, affiché au lancement.
+- **Grafana → « PetClinic - load & chaos »** : la charge et le taux d'erreur vus par k6, la latence moyenne et maximale par route à la gateway, les requêtes et les 5xx par service, les pods disponibles et le CPU. Les expériences avec une durée apparaissent en bandes rouges, et chaque injection, y compris un pod-kill instantané, en marque orange. La variable « Test » filtre sur un `testid`, affiché au lancement. Un 503 de la gateway en quelques millisecondes signifie qu'elle n'a trouvé aucune instance du service.
+- **Le p95 de k6 n'est fiable que dans le résumé de fin de test.** La sortie Prometheus de k6 envoie des percentiles calculés depuis le début du test : une minute lente y reste visible jusqu'à la fin. C'est pourquoi le dashboard de démo mesure la latence à la gateway, par intervalle. Le dashboard officiel « k6 Prometheus » a la même limite.
 - **Grafana → « k6 Prometheus »** : le dashboard officiel de k6, avec le détail par requête.
 - **Grafana → « Spring Petclinic Metrics »** : les métriques métier de PetClinic.
 - **Chaos Mesh** : https://chaos-mesh.homelab.local, l'historique et les événements des expériences.
 
 ### Expériences
 
-Chaque fichier de `tests/chaos/` commence par son hypothèse et l'état stable attendu. Le tableau ci-dessous se complète en les lançant sous charge, avec `make demo EXPERIMENT=<nom>`.
+Chaque fichier de `tests/chaos/` commence par son hypothèse et l'état stable attendu. Les résultats ci-dessous ont été mesurés le 30/11/2026 sur ce cluster, sous un soak de 8 sessions/s (~27 req/s). État stable : 0 erreur, latence moyenne à la gateway de 11 à 46 ms selon la route. Les latences sont des moyennes à la gateway sur la fenêtre de la panne.
 
-| Expérience | Panne | Hypothèse | Résultat observé |
-|------------|-------|-----------|------------------|
-| `pod-kill-customers` | Kill d'un des 2 pods de customers-service | Le second pod prend le relais, < 1 % d'erreurs | _à observer_ |
-| `pod-kill-discovery-server` | Kill du seul pod d'Eureka | Les clients gardent leur cache, aucune erreur pendant le redémarrage | _à observer_ |
-| `network-delay-mysql` | +200 ms sur les paquets de MySQL, 3 min | Latence en hausse, aucune erreur, `/api/vet/vets` inchangé (cache) | _à observer_ |
-| `network-partition-gateway-visits` | Coupure gateway ↔ visits-service, 2 min | `/api/visit/**` en erreur, le détail propriétaire reste en 200 grâce au circuit breaker (visites vides) | _à observer_ |
-| `stress-cpu-customers` | 2 CPU brûlés dans chaque pod customers, 3 min | Latence en hausse, voisins ralentis (pas de limite CPU), aucune erreur | _à observer_ |
-| `jvm-latency-customers` | +1 s sur `OwnerResource.findOwner` (Byteman), 3 min | Seules les routes du détail propriétaire ralentissent | _à observer_ |
-| `workflow-cascade` | Kill, pause, MySQL lent, pause, stress CPU | Chaque panne a son effet, retour à l'état stable pendant les pauses | _à observer_ |
+| Expérience | Panne | Hypothèse | Résultat observé | Verdict |
+|------------|-------|-----------|------------------|---------|
+| `pod-kill-customers` | Kill d'un des 2 pods de customers-service | Le second pod prend le relais, < 1 % d'erreurs | **1,1 % d'erreurs** (144 sur 12 980), toutes sur les routes de customers, en 500 et 503, pendant ~1 min après le kill. Eureka ne retire le pod que 2 min 21 s plus tard (bail de 90 s, puis tâche d'éviction toutes les 60 s) : d'ici là, la gateway lui envoie encore des requêtes. p95 global : 32 ms. | Réfutée de peu : le seuil de 1 % n'est pas tenu |
+| `pod-kill-discovery-server` | Kill du seul pod d'Eureka | Les clients gardent leur cache, aucune erreur pendant le redémarrage | Nouveau pod prêt en 31 s, toutes les instances réinscrites 20 s plus tard. Puis **101 erreurs 503** (1,9 % de la fenêtre) sur vets et sur la création de visites. Le nouvel Eureka démarre avec un registre vide, et les caches des clients mettent du temps à se reremplir. | Réfutée |
+| `network-delay-mysql` | +200 ms sur les paquets de MySQL | Latence en hausse, aucune erreur, `/api/vet/vets` inchangé (cache) | **28 % d'erreurs.** customers passe de 34 ms à 2,75 s, et le détail propriétaire à 4,7 s. Le pool Hikari (10 connexions) s'épuise : jusqu'à 49 requêtes en attente, échec après 30 s. Même vets, pourtant en cache, reçoit des 503 en 1 ms : la gateway ne trouvait plus d'instance de vets alors que ses pods restaient `Ready` et inscrits dans Eureka. La cause n'est pas identifiée. Retour à 0 erreur environ 1 min après la fin. | Réfutée |
+| `network-partition-gateway-visits` | Coupure gateway ↔ visits-service, 2 min | `/api/visit/**` en erreur, le détail propriétaire reste en 200 grâce au circuit breaker (visites vides) | **163 erreurs 503, toutes sur `POST /api/visit/...`.** Le détail propriétaire reste en 200 mais passe de 10 ms à 1,9 s : le circuit breaker répond après le délai d'attente vers visits-service. Aucune erreur sur les autres routes, et retour immédiat à l'état stable. | Confirmée (au prix de la latence) |
+| `stress-cpu-customers` | 2 CPU brûlés dans chaque pod customers, 3 min | Latence en hausse, voisins ralentis (pas de limite CPU), aucune erreur | Le stress prend bien effet : les pods customers montent à 1,3 et 1,7 cœur, et leurs nœuds sont à 100 %. Pourtant, **aucune erreur**, et customers ne passe que de 66 à 74 ms. Les requêtes sont courtes, et la part CPU des JVM reste suffisante. | Réfutée : quasiment aucun effet |
+| `workflow-cascade` | Kill, pause 90 s, MySQL lent 2 min, pause 90 s, stress CPU 2 min | Chaque panne a son effet, retour à l'état stable pendant les pauses | Les étapes s'enchaînent aux horaires prévus. Les effets sont ceux des expériences seules : kill à 12 % d'erreurs, MySQL lent à 28 %, stress à 0 %. Mais **les pauses de 90 s ne suffisent pas** : 7 % d'erreurs pendant chacune, car Eureka retire le pod tué après 2 min 15 s, et la gateway récupère ~1 min après le délai MySQL. Après le Workflow : 0 erreur sur 11 757 requêtes. | Partiellement confirmée |
+
+**Ce que ces expériences montrent sur PetClinic :**
+
+- **La découverte de services est le point faible.** Les erreurs les plus longues viennent d'Eureka : retrait tardif d'un pod tué, registre vide au redémarrage, instance introuvable sous charge. Plus de réplicas n'y change rien. Les pistes sont un bail Eureka plus court, des tentatives de la gateway vers une autre instance, ou un registre par Services Kubernetes au lieu d'Eureka.
+- **Une base lente fait plus de dégâts qu'un CPU saturé.** Le pool de connexions transforme 200 ms de latence en délais d'attente de 30 s.
+- **Le circuit breaker de la gateway fonctionne.** Il dégrade le détail propriétaire au lieu de le casser. Il coûte toutefois le délai d'attente vers le service à chaque requête, en attendant de s'ouvrir.
 
 ### NetworkChaos et Cilium
 
@@ -286,12 +295,16 @@ Conséquences pour les expériences :
 - **PetClinic → MySQL** passe par un Service. Le délai est donc injecté **côté MySQL**, sur ses réponses, qui vont directement aux IP des pods clients (`network-delay-mysql`).
 - **gateway → services** passe par Eureka, qui donne directement les IP des pods. Une partition avec `target` fonctionne (`network-partition-gateway-visits`).
 
+Ce fonctionnement a été vérifié sur le cluster. `network-delay-mysql` pose bien un `netem` de 200 ms dans `mysql-0`, et la latence des services qui lisent la base augmente. `network-partition-gateway-visits` coupe uniquement les routes de visits-service.
+
 ### Limites connues
 
 - **Un seul pod** pour config-server, discovery-server, admin-server et MySQL : le chart ne les réplique pas. Ce sont des points de défaillance uniques, et de bonnes cibles d'expérience.
-- **Cache Eureka.** Jusqu'à 95 s peuvent s'écouler avant que la gateway oublie un pod tué brutalement, ou découvre un nouveau pod.
+- **Eureka retire tard un pod tué.** Il attend l'expiration du bail (90 s), puis le passage suivant de sa tâche d'éviction (toutes les 60 s) : 2 min 24 s mesurées. La gateway envoie encore des requêtes au pod disparu pendant ce temps.
+- **La liste des propriétaires n'est pas paginée** (`GET /api/customer/owners`). Son coût grandit avec la base. C'est une limite de PetClinic, que les scénarios contournent en la lisant rarement.
+- **JVMChaos est impossible avec ce chart.** Chaos Mesh doit écrire l'agent Byteman dans le conteneur (`/usr/local/byteman/lib`), or le chart fixe `readOnlyRootFilesystem: true` dans son template. Sur le cluster, l'expérience échouait en boucle avec `mkdir: Read-only file system`. Elle a été retirée de `tests/chaos/` plutôt que d'affaiblir la sécurité du chart.
 - **Le dashboard Chaos Mesh garde son historique sur un `emptyDir`.** L'historique est perdu si son pod redémarre. Les expériences elles-mêmes sont dans Git.
-- **Les scénarios font grossir la base** : une session sur cinq crée un propriétaire, un animal et une visite. Pour repartir de zéro, il faut supprimer le volume `data-mysql-0`.
+- **Les scénarios font grossir la base** : une session sur cinq crée un propriétaire, un animal et une visite, soit environ 1,6 propriétaire par seconde à 8 sessions/s. Pour repartir de zéro, il faut supprimer le volume `data-mysql-0`.
 
 ---
 
