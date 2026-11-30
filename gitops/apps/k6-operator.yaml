@@ -1,0 +1,34 @@
+# k6-operator: runs the load tests of tests/load/, described by TestRun resources.
+# Not installed by Ansible: Argo CD is its only owner.
+# Manual sync, without prune nor finalizer: removing this file leaves the operator
+# running. Enable "automated" only once the diff is empty or explained.
+#
+# The TestRuns themselves are not synced: they are started on demand by "make load-run"
+# (a synced TestRun would start again at each sync, and stay OutOfSync once finished).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: k6-operator
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://grafana.github.io/helm-charts
+      chart: k6-operator
+      targetRevision: "4.7.0"
+      helm:
+        releaseName: k6-operator
+        valueFiles:
+          - $values/gitops/k6-operator/values.yaml
+    - repoURL: https://github.com/maxime-heim/ansible-kubernetes-kubeadm-chaos-load-testing
+      targetRevision: HEAD
+      ref: values
+      path: gitops/k6-operator/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: k6-operator-system
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      # The CRDs are too large for the annotation of a client-side apply
+      - ServerSideApply=true

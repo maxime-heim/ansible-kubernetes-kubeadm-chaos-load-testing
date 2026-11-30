@@ -1,0 +1,10 @@
+# Values of the k6-operator chart (gitops/apps/k6-operator.yaml).
+
+# Created by Argo CD (CreateNamespace): one owner only
+namespace:
+  create: false
+
+manager:
+  # Human-readable logs: easier to follow during a demo
+  logging:
+    development: true

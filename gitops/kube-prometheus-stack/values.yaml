@@ -3,3 +3,8 @@
 # The CRDs are installed by prometheus-operator-crds: one owner only.
 crds:
   enabled: false
+
+prometheus:
+  prometheusSpec:
+    # Receives the metrics of the load tests, pushed by k6 (tests/load/testrun.yaml)
+    enableRemoteWriteReceiver: true
