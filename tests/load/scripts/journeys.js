@@ -46,16 +46,33 @@ function postJson(path, body, name) {
   return res.status === 201 ? res.json() : null;
 }
 
-// Read-only journey of a receptionist: the vets, the owners, then one of them with the
-// pets and visits aggregated by the gateway (customers-service + visits-service).
+// The owners known by this VU (each VU has its own copy of the module): read from the
+// list, or created by register().
+const knownOwnerIds = [];
+
+// Share of the sessions that read the whole list of owners. It is not paginated: it
+// returns every owner with their pets, and grows with each registration. Read at every
+// session, it was the bottleneck after a few minutes of soak (722 owners: 166 KB, 0.7 to
+// 2 s without load), which hid the effect of the faults. A receptionist opens it now and
+// then, and otherwise goes straight to an owner.
+const OWNER_LIST_RATIO = parseFloat(__ENV.OWNER_LIST_RATIO || '0.05');
+
+// Read-only journey of a receptionist: the vets, sometimes the list of owners, then one
+// owner with the pets and visits aggregated by the gateway (customers-service +
+// visits-service).
 export function browse() {
   group('browse', () => {
     getJson('/api/vet/vets', 'GET /api/vet/vets');
-    const owners = getJson('/api/customer/owners', 'GET /api/customer/owners');
-    if (owners && owners.length > 0) {
-      const owner = pick(owners);
-      getJson(`/api/customer/owners/${owner.id}`, 'GET /api/customer/owners/{id}');
-      getJson(`/api/gateway/owners/${owner.id}`, 'GET /api/gateway/owners/{id}');
+    if (knownOwnerIds.length === 0 || Math.random() < OWNER_LIST_RATIO) {
+      const owners = getJson('/api/customer/owners', 'GET /api/customer/owners');
+      if (owners) {
+        knownOwnerIds.splice(0, knownOwnerIds.length, ...owners.map((o) => o.id));
+      }
+    }
+    if (knownOwnerIds.length > 0) {
+      const id = pick(knownOwnerIds);
+      getJson(`/api/customer/owners/${id}`, 'GET /api/customer/owners/{id}');
+      getJson(`/api/gateway/owners/${id}`, 'GET /api/gateway/owners/{id}');
     }
   });
 }
@@ -75,6 +92,7 @@ export function register() {
     if (!owner || !petTypes || petTypes.length === 0) {
       return;
     }
+    knownOwnerIds.push(owner.id);
 
     const pet = postJson(`/api/customer/owners/${owner.id}/pets`, {
       name: pick(PET_NAMES),
