@@ -161,6 +161,8 @@ Les identifiants sont affichés à la fin du playbook Ansible.
 
 PetClinic sert de cible. **k6** envoie une charge réaliste, **Chaos Mesh** injecte des pannes pendant cette charge, et Grafana montre les deux sur le même écran. Chaque test se termine par un verdict : les seuils (`thresholds`) de k6 sont tenus ou non.
 
+> **Guide détaillé : [docs/load-and-chaos-testing.md](docs/load-and-chaos-testing.md).** Il explique les notions, comment lire chaque panneau du dashboard pendant un test, et compare, figures à l'appui, les résultats attendus et mesurés de chaque test. Cette section-ci résume l'installation et l'usage.
+
 ### Architecture
 
 ```mermaid
@@ -259,29 +261,37 @@ La liste complète des propriétaires n'est lue qu'une fois par `setup()`, avant
 ### Lecture des résultats
 
 - **Terminal** : `make load-run` affiche le résumé de k6, puis `PASS` ou `FAIL`. Le code de sortie de k6 est 0 si tous les seuils sont tenus, 99 sinon.
-- **Grafana → « PetClinic - load & chaos »** : la charge et le taux d'erreur vus par k6, la latence moyenne et maximale par route à la gateway, les requêtes et les 5xx par service, les pods disponibles et le CPU. Les expériences avec une durée apparaissent en bandes rouges, et chaque injection, y compris un pod-kill instantané, en marque orange. La variable « Test » filtre sur un `testid`, affiché au lancement. Un 503 de la gateway en quelques millisecondes signifie qu'elle n'a trouvé aucune instance du service.
+- **Grafana → « PetClinic - load & chaos »** : la charge et le taux d'erreur vus par k6, la latence moyenne et maximale par route à la gateway, les requêtes et les 5xx par service, les pods disponibles et le CPU, puis les mécanismes qui expliquent une panne : pools de connexions MySQL (Hikari) et circuit breakers de la gateway. Les expériences avec une durée apparaissent en bandes rouges, et chaque injection, y compris un pod-kill instantané, en marque orange. La variable « Test » filtre sur un `testid`, affiché au lancement. Un 503 de la gateway en quelques millisecondes signifie qu'elle n'a trouvé aucune instance du service.
 - **Le p95 de k6 n'est fiable que dans le résumé de fin de test.** La sortie Prometheus de k6 envoie des percentiles calculés depuis le début du test : une minute lente y reste visible jusqu'à la fin. C'est pourquoi le dashboard de démo mesure la latence à la gateway, par intervalle. Le dashboard officiel « k6 Prometheus » a la même limite.
 - **Grafana → « k6 Prometheus »** : le dashboard officiel de k6, avec le détail par requête.
 - **Grafana → « Spring Petclinic Metrics »** : les métriques métier de PetClinic.
 - **Chaos Mesh** : https://chaos-mesh.homelab.local, l'historique et les événements des expériences.
 
+Le guide détaille chaque panneau, son état sain et ses signes de problème : [Lire le dashboard pendant un test](docs/load-and-chaos-testing.md#3-lire-le-dashboard-pendant-un-test).
+
 ### Expériences
 
-Chaque fichier de `tests/chaos/` commence par son hypothèse et l'état stable attendu. Les résultats ci-dessous ont été mesurés le 30/11/2026 sur ce cluster, sous un soak de 8 sessions/s (~27 req/s). État stable : 0 erreur, latence moyenne à la gateway de 11 à 46 ms selon la route. Les latences sont des moyennes à la gateway sur la fenêtre de la panne.
+Chaque fichier de `tests/chaos/` commence par son hypothèse et l'état stable attendu. Les figures et les explications de chaque résultat sont dans le guide : [Résultats des expériences de chaos](docs/load-and-chaos-testing.md#6-résultats-des-expériences-de-chaos). Les résultats ci-dessous ont été mesurés le 30/11/2026 sur ce cluster, sous un soak de 8 sessions/s (~27 req/s). État stable : 0 erreur, latence moyenne à la gateway de 11 à 46 ms selon la route. Les latences sont des moyennes à la gateway sur la fenêtre de la panne.
 
 | Expérience | Panne | Hypothèse | Résultat observé | Verdict |
 |------------|-------|-----------|------------------|---------|
 | `pod-kill-customers` | Kill d'un des 2 pods de customers-service | Le second pod prend le relais, < 1 % d'erreurs | **1,1 % d'erreurs** (144 sur 12 980), toutes sur les routes de customers, en 500 et 503, pendant ~1 min après le kill. Eureka ne retire le pod que 2 min 21 s plus tard (bail de 90 s, puis tâche d'éviction toutes les 60 s) : d'ici là, la gateway lui envoie encore des requêtes. p95 global : 32 ms. | Réfutée de peu : le seuil de 1 % n'est pas tenu |
-| `pod-kill-discovery-server` | Kill du seul pod d'Eureka | Les clients gardent leur cache, aucune erreur pendant le redémarrage | Nouveau pod prêt en 31 s, toutes les instances réinscrites 20 s plus tard. Puis **101 erreurs 503** (1,9 % de la fenêtre) sur vets et sur la création de visites. Le nouvel Eureka démarre avec un registre vide, et les caches des clients mettent du temps à se reremplir. | Réfutée |
-| `network-delay-mysql` | +200 ms sur les paquets de MySQL | Latence en hausse, aucune erreur, `/api/vet/vets` inchangé (cache) | **28 % d'erreurs.** customers passe de 34 ms à 2,75 s, et le détail propriétaire à 4,7 s. Le pool Hikari (10 connexions) s'épuise : jusqu'à 49 requêtes en attente, échec après 30 s. Même vets, pourtant en cache, reçoit des 503 en 1 ms : la gateway ne trouvait plus d'instance de vets alors que ses pods restaient `Ready` et inscrits dans Eureka. La cause n'est pas identifiée. Retour à 0 erreur environ 1 min après la fin. | Réfutée |
+| `pod-kill-discovery-server` | Kill du seul pod d'Eureka | Les clients gardent leur cache, aucune erreur pendant le redémarrage | **Aucune erreur pendant la panne**, grâce aux caches : l'hypothèse tient. Mais ~40 s après la réinscription des services, **101 erreurs 503** (1,9 % de la fenêtre) sur vets et sur la création de visites. Le nouvel Eureka démarre avec un registre vide, et la gateway en a récupéré une copie incomplète, gardée 30 s. | Confirmée pendant la panne, réfutée au redémarrage |
+| `network-delay-mysql` | +200 ms sur les paquets de MySQL | Latence en hausse, aucune erreur, `/api/vet/vets` inchangé (cache) | **28 % d'erreurs.** customers passe de 34 ms à 2,75 s, et le détail propriétaire à 4,7 s. Le pool Hikari (10 connexions) s'épuise : jusqu'à 49 requêtes en attente, échec après 30 s. vets ralentit aussi (2,5 s) : son cache n'est actif qu'avec le profil Spring `production`, que le chart remplace, donc `/vets` lit MySQL. Des 503 en 1 ms s'y ajoutent : le `defaultCircuitBreaker` de la gateway, **partagé par toutes les routes**, s'est ouvert sur les échecs de customers et a refusé 651 appels. Retour à 0 erreur quand il se referme, une minute plus tard. | Réfutée |
 | `network-partition-gateway-visits` | Coupure gateway ↔ visits-service, 2 min | `/api/visit/**` en erreur, le détail propriétaire reste en 200 grâce au circuit breaker (visites vides) | **163 erreurs 503, toutes sur `POST /api/visit/...`.** Le détail propriétaire reste en 200 mais passe de 10 ms à 1,9 s : le circuit breaker répond après le délai d'attente vers visits-service. Aucune erreur sur les autres routes, et retour immédiat à l'état stable. | Confirmée (au prix de la latence) |
 | `stress-cpu-customers` | 2 CPU brûlés dans chaque pod customers, 3 min | Latence en hausse, voisins ralentis (pas de limite CPU), aucune erreur | Le stress prend bien effet : les pods customers montent à 1,3 et 1,7 cœur, et leurs nœuds sont à 100 %. Pourtant, **aucune erreur**, et customers ne passe que de 66 à 74 ms. Les requêtes sont courtes, et la part CPU des JVM reste suffisante. | Réfutée : quasiment aucun effet |
 | `workflow-cascade` | Kill, pause 90 s, MySQL lent 2 min, pause 90 s, stress CPU 2 min | Chaque panne a son effet, retour à l'état stable pendant les pauses | Les étapes s'enchaînent aux horaires prévus. Les effets sont ceux des expériences seules : kill à 12 % d'erreurs, MySQL lent à 28 %, stress à 0 %. Mais **les pauses de 90 s ne suffisent pas** : 7 % d'erreurs pendant chacune, car Eureka retire le pod tué après 2 min 15 s, et la gateway récupère ~1 min après le délai MySQL. Après le Workflow : 0 erreur sur 11 757 requêtes. | Partiellement confirmée |
 
+**Tests de charge, sans panne** (détail et figures dans le [guide](docs/load-and-chaos-testing.md#5-résultats-des-tests-de-charge)) :
+
+- `smoke` et `load` : **PASS**, 0 erreur, p95 de 25 à 28 ms jusqu'à 47 req/s.
+- `stress` : aucune erreur jusqu'à ~150 req/s (~45 sessions/s), puis le nœud de MySQL sature, le circuit breaker partagé de la gateway s'ouvre, et toutes les routes relayées répondent 503 : 19 % d'erreurs. Le p95 n'est pourtant que de 180 ms, car des échecs rapides tirent le p95 vers le bas.
+
 **Ce que ces expériences montrent sur PetClinic :**
 
-- **La découverte de services est le point faible.** Les erreurs les plus longues viennent d'Eureka : retrait tardif d'un pod tué, registre vide au redémarrage, instance introuvable sous charge. Plus de réplicas n'y change rien. Les pistes sont un bail Eureka plus court, des tentatives de la gateway vers une autre instance, ou un registre par Services Kubernetes au lieu d'Eureka.
+- **La découverte de services est le point faible.** Les erreurs les plus longues viennent d'Eureka : retrait tardif d'un pod tué, registre vide au redémarrage. Plus de réplicas n'y change rien. Les pistes sont un bail Eureka plus court, des tentatives de la gateway vers une autre instance, ou un registre par Services Kubernetes au lieu d'Eureka.
 - **Une base lente fait plus de dégâts qu'un CPU saturé.** Le pool de connexions transforme 200 ms de latence en délais d'attente de 30 s.
+- **Le circuit breaker par défaut de la gateway étend une panne à tout le monde.** Il est partagé par toutes les routes : les échecs de customers font refuser aussi vets et visits. Un circuit breaker par route l'éviterait.
 - **Le circuit breaker de la gateway fonctionne.** Il dégrade le détail propriétaire au lieu de le casser. Il coûte toutefois le délai d'attente vers le service à chaque requête, en attendant de s'ouvrir.
 
 ### NetworkChaos et Cilium
@@ -303,6 +313,8 @@ Ce fonctionnement a été vérifié sur le cluster. `network-delay-mysql` pose b
 - **Eureka retire tard un pod tué.** Il attend l'expiration du bail (90 s), puis le passage suivant de sa tâche d'éviction (toutes les 60 s) : 2 min 24 s mesurées. La gateway envoie encore des requêtes au pod disparu pendant ce temps.
 - **La liste des propriétaires n'est pas paginée** (`GET /api/customer/owners`). Son coût grandit avec la base. C'est une limite de PetClinic, que les scénarios contournent en la lisant rarement.
 - **JVMChaos est impossible avec ce chart.** Chaos Mesh doit écrire l'agent Byteman dans le conteneur (`/usr/local/byteman/lib`), or le chart fixe `readOnlyRootFilesystem: true` dans son template. Sur le cluster, l'expérience échouait en boucle avec `mkdir: Read-only file system`. Elle a été retirée de `tests/chaos/` plutôt que d'affaiblir la sécurité du chart.
+- **Un circuit breaker unique pour toutes les routes de la gateway** (`defaultCircuitBreaker`, dans le code de PetClinic). C'est une limite de l'application : la panne d'un service fait répondre 503 aux autres.
+- **Pas de limite CPU sur les JVM.** Sous `stress`, le worker de MySQL a saturé, et des composants d'infrastructure du même nœud ont échoué leurs sondes (MetalLB a redémarré son conteneur `frr`).
 - **Le dashboard Chaos Mesh garde son historique sur un `emptyDir`.** L'historique est perdu si son pod redémarre. Les expériences elles-mêmes sont dans Git.
 - **Les scénarios font grossir la base** : une session sur cinq crée un propriétaire, un animal et une visite, soit environ 1,6 propriétaire par seconde à 8 sessions/s. Pour repartir de zéro, il faut supprimer le volume `data-mysql-0`.
 
@@ -320,9 +332,13 @@ Ce fonctionnement a été vérifié sur le cluster. `network-delay-mysql` pose b
 ├── gitops/
 │   ├── apps/           # Applications ArgoCD (app-of-apps)
 │   └── <app>/          # Values Helm et manifests, partagés avec Ansible
-└── tests/
-    ├── load/           # Scénarios k6 et modèle de TestRun (make load-run)
-    └── chaos/          # Expériences Chaos Mesh (make chaos-run)
+├── tests/
+│   ├── load/           # Scénarios k6 et modèle de TestRun (make load-run)
+│   └── chaos/          # Expériences Chaos Mesh (make chaos-run)
+└── docs/
+    ├── load-and-chaos-testing.md   # Guide : lecture des métriques, résultats attendus et mesurés
+    ├── images/         # Figures des résultats, tracées depuis Prometheus
+    └── scripts/        # plot_results.py, qui trace ces figures
 ```
 
 ## Reset

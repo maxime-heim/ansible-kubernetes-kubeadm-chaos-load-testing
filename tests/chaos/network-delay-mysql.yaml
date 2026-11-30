@@ -9,6 +9,8 @@
 # Hypothesis: the latency of the routes that read the database grows by at least 200 ms
 #   per query, with no error: the services wait, they do not fail. /api/vet/vets is
 #   cached by vets-service (@Cacheable) and does not change.
+#   The cache part turned out wrong: it needs the Spring profile "production", which the
+#   chart replaces (SPRING_PROFILES_ACTIVE=docker,mysql). /vets reads MySQL too.
 # Steady state: p95 < 800 ms before and after the experiment.
 # Observed result: see the table of README.md ("Load & chaos testing").
 apiVersion: chaos-mesh.org/v1alpha1
