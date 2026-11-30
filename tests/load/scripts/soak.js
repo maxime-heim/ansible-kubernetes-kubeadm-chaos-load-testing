@@ -1,7 +1,7 @@
 // Soak: a moderate constant load for a long time (DURATION, 30 minutes by default), to
 // see what only time shows: memory of the JVMs, growth of the database, connection pools.
 // Also the steady load of the chaos demo ("make demo"), with a shorter DURATION.
-import { session, thresholds } from './journeys.js';
+import { ownersForSetup, session, thresholds } from './journeys.js';
 
 export const options = {
   scenarios: {
@@ -17,6 +17,11 @@ export const options = {
   thresholds: thresholds(800, 0.01),
 };
 
-export default function () {
-  session();
+// Once, before the test: the owners known by every VU
+export function setup() {
+  return ownersForSetup();
+}
+
+export default function (data) {
+  session(data);
 }

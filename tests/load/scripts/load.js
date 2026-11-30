@@ -1,6 +1,6 @@
 // Load: the nominal load, in steps of VUS/3 users, each held for STEP (3 minutes).
 // About 15 minutes with the defaults. The latency must hold at every step.
-import { session, thresholds } from './journeys.js';
+import { ownersForSetup, session, thresholds } from './journeys.js';
 
 const VUS = parseInt(__ENV.VUS || '15', 10);
 const STEP = __ENV.STEP || '3m';
@@ -25,6 +25,11 @@ export const options = {
   thresholds: thresholds(800, 0.01),
 };
 
-export default function () {
-  session();
+// Once, before the test: the owners known by every VU
+export function setup() {
+  return ownersForSetup();
+}
+
+export default function (data) {
+  session(data);
 }

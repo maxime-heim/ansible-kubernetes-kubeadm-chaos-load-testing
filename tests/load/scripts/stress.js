@@ -2,7 +2,7 @@
 // sessions per second over 10 minutes. Unlike VUs, an arrival rate does not slow down
 // when the responses do: the latency and the dropped iterations show the saturation.
 // The thresholds are expected to fail at the top: the point is to find where.
-import { session, thresholds } from './journeys.js';
+import { ownersForSetup, session, thresholds } from './journeys.js';
 
 const MAX_RATE = parseInt(__ENV.MAX_RATE || '60', 10);
 
@@ -29,6 +29,11 @@ export const options = {
   }),
 };
 
-export default function () {
-  session();
+// Once, before the test: the owners known by every VU
+export function setup() {
+  return ownersForSetup();
+}
+
+export default function (data) {
+  session(data);
 }

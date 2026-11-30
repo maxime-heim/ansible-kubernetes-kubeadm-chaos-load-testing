@@ -46,22 +46,34 @@ function postJson(path, body, name) {
   return res.status === 201 ? res.json() : null;
 }
 
-// The owners known by this VU (each VU has its own copy of the module): read from the
-// list, or created by register().
+// The owners known by this VU (each VU has its own copy of the module): those read by
+// setup() before the test, then those it reads or creates.
 const knownOwnerIds = [];
 
 // Share of the sessions that read the whole list of owners. It is not paginated: it
-// returns every owner with their pets, and grows with each registration. Read at every
-// session, it was the bottleneck after a few minutes of soak (722 owners: 166 KB, 0.7 to
-// 2 s without load), which hid the effect of the faults. A receptionist opens it now and
-// then, and otherwise goes straight to an owner.
-const OWNER_LIST_RATIO = parseFloat(__ENV.OWNER_LIST_RATIO || '0.05');
+// returns every owner with their pets, and grows with each registration (4,209 owners
+// after a few soaks: 977 KB, 2 to 5 s without load). Read too often, it becomes the
+// bottleneck and hides the effect of the faults. A receptionist opens it now and then,
+// and otherwise goes straight to an owner.
+const OWNER_LIST_RATIO = parseFloat(__ENV.OWNER_LIST_RATIO || '0.01');
+
+// Reads the list once, before the test: to be returned by the setup() of the scenarios,
+// whose result k6 gives to every VU. Without it, each new VU read the whole list on its
+// first session; with an arrival rate, slow answers start new VUs, which read the list
+// again: a feedback loop that degraded the test on its own.
+export function ownersForSetup() {
+  const owners = getJson('/api/customer/owners', 'GET /api/customer/owners');
+  return { ownerIds: owners ? owners.map((o) => o.id) : [] };
+}
 
 // Read-only journey of a receptionist: the vets, sometimes the list of owners, then one
 // owner with the pets and visits aggregated by the gateway (customers-service +
-// visits-service).
-export function browse() {
+// visits-service). `data` is the result of setup().
+export function browse(data) {
   group('browse', () => {
+    if (knownOwnerIds.length === 0 && data && data.ownerIds) {
+      knownOwnerIds.push(...data.ownerIds);
+    }
     getJson('/api/vet/vets', 'GET /api/vet/vets');
     if (knownOwnerIds.length === 0 || Math.random() < OWNER_LIST_RATIO) {
       const owners = getJson('/api/customer/owners', 'GET /api/customer/owners');
@@ -118,11 +130,11 @@ export function register() {
 }
 
 // A user session: mostly reads, sometimes a registration, with a think time.
-export function session() {
+export function session(data) {
   if (Math.random() < 0.2) {
     register();
   } else {
-    browse();
+    browse(data);
   }
   sleep(0.5 + Math.random());
 }
