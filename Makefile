@@ -16,6 +16,9 @@ ANSIBLE_ARGS ?=
 SCENARIO   ?= smoke
 K6_ARGS    ?=
 EXPERIMENT ?= pod-kill-customers
+# Load of the demo: soak at DEMO_RATE sessions/s, the experiment after DEMO_DELAY seconds
+DEMO_RATE  ?= 8
+DEMO_DELAY ?= 120
 
 MAKEFLAGS += --no-print-directory
 
@@ -25,7 +28,7 @@ ANSIBLE := cd $(ANSIBLE_DIR) &&
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up init fmt validate plan apply output destroy galaxy syntax ping wait deploy
-.PHONY: petclinic-secret load-smoke load-run load-clean chaos-list chaos-run chaos-stop chaos-token
+.PHONY: petclinic-secret load-smoke load-run load-clean chaos-list chaos-run chaos-stop chaos-token demo
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} \
@@ -122,3 +125,10 @@ chaos-stop: ## Stop every experiment in progress
 
 chaos-token: ## Token of the Chaos Mesh dashboard, valid 8 hours
 	@kubectl create token chaos-dashboard-petclinic -n chaos-mesh --duration=8h
+
+demo: ## Steady load, then EXPERIMENT after DEMO_DELAY seconds, then the k6 verdict
+	tests/load/k6.sh start soak -e RATE=$(DEMO_RATE) -e DURATION=8m $(K6_ARGS)
+	@echo "Steady state for $(DEMO_DELAY)s, then $(EXPERIMENT): watch the dashboard \"PetClinic - load & chaos\""
+	sleep $(DEMO_DELAY)
+	$(MAKE) chaos-run EXPERIMENT=$(EXPERIMENT)
+	tests/load/k6.sh wait soak

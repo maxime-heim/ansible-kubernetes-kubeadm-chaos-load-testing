@@ -14,6 +14,13 @@ configMapGenerator:
     options:
       labels:
         grafana_dashboard: "1"
+  # Dashboard of the demo: k6, PetClinic and the periods of Chaos Mesh on one screen
+  - name: load-and-chaos-dashboard
+    files:
+      - dashboards/load-and-chaos.json
+    options:
+      labels:
+        grafana_dashboard: "1"
 generatorOptions:
   # Stable names: Argo CD would otherwise leave the old ConfigMaps, without prune
   disableNameSuffixHash: true
