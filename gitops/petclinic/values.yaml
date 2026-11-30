@@ -1,0 +1,82 @@
+# Values of the PetClinic chart (gitops/apps/petclinic.yaml), sized for the load and chaos
+# tests on 3 workers of 2 CPU / 6 GB.
+#
+# Resource budget (requests = limits for the memory, no CPU limit):
+#
+#   pod                           pods  CPU req  memory   total CPU  total memory
+#   customers/visits/vets-service  2x3   100m    768Mi      600m       4608Mi
+#   api-gateway                    2     100m    768Mi      200m       1536Mi
+#   config/discovery/admin-server  1x3   100m    512Mi      300m       1536Mi
+#   mysql                          1     500m    768Mi      500m        768Mi
+#   ---------------------------------------------------------------------------
+#   PetClinic                     12                       1600m       8448Mi (8.25 GiB)
+#
+# The workers have 3 x 2 CPU and 3 x 5.7 GiB allocatable, of which about 1.4 CPU and
+# 0.8 GiB are already requested by the cluster components. Left after PetClinic: about
+# 3 CPU and 8 GiB, for Chaos Mesh (~0.6 GiB) and the spikes of the JVMs, which have no
+# CPU limit. k6 runs on the control planes (tests/load/), outside this budget.
+
+image:
+  # Never latest: the release the chart is tested with
+  tag: "4.1.2"
+
+configRepository:
+  # spring-petclinic-microservices-config, branch main on 2026-05-02
+  label: 323993ce2519c6d02df63e08bf4458d123d3b611
+
+defaults:
+  # The services behind the gateway survive the loss of one pod, or one node
+  replicas: 2
+
+services:
+  # The chart always runs a single pod of these three. They take no user traffic: the
+  # 512Mi of docker-compose.yml are enough.
+  configServer:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 512Mi
+  discoveryServer:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 512Mi
+  adminServer:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 512Mi
+
+mysql:
+  # Required for several pods of customers, visits and vets: one database for all of them
+  enabled: true
+  # Created outside Git by "make petclinic-secret": keys "password" and "root-password"
+  existingSecret: petclinic-mysql
+  # 8.4 of the chart, pinned to a patch release
+  image: docker.io/library/mysql:8.4.13
+  persistence:
+    storageClassName: longhorn
+
+# Already in the cluster: kube-prometheus-stack scrapes the pods through the PodMonitor of
+# gitops/petclinic/manifests/, and its Grafana loads the dashboards of the same folder.
+prometheus:
+  enabled: false
+grafana:
+  enabled: false
+# Tracing is not used by the tests: it would cost 512Mi more
+zipkin:
+  enabled: false
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: homelab-ca-issuer
+  host: petclinic.homelab.local
+  tlsSecretName: petclinic-tls

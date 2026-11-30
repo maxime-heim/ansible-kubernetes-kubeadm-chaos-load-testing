@@ -1,0 +1,42 @@
+# Spring PetClinic Microservices, the target of the load and chaos tests (tests/).
+# Not installed by Ansible: Argo CD is its only owner.
+# Manual sync, without prune nor finalizer: removing this file leaves the application
+# running. Enable "automated" only once the diff is empty or explained.
+#
+# The chart is read from Git, branch helm-chart of the PetClinic fork, pinned to a commit
+# so that a push on the branch does not change the cluster without a review here.
+#
+# The MySQL passwords are not in Git: create the Secret "petclinic-mysql" before the first
+# sync, with "make petclinic-secret" (see README.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: petclinic
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/maxime-heim/spring-petclinic-microservices
+      # Branch helm-chart
+      targetRevision: 43fb474e7aca0f8e78fda4c683d48d144d68073c
+      path: charts/petclinic
+      helm:
+        releaseName: petclinic
+        valueFiles:
+          - $values/gitops/petclinic/values.yaml
+    - repoURL: https://github.com/maxime-heim/ansible-kubernetes-kubeadm-chaos-load-testing
+      targetRevision: HEAD
+      ref: values
+      path: gitops/petclinic/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: petclinic
+  syncPolicy:
+    # Chaos Mesh only injects faults in the namespaces that carry this annotation
+    # (controllerManager.enableFilterNamespace in gitops/chaos-mesh/values.yaml).
+    managedNamespaceMetadata:
+      annotations:
+        chaos-mesh.org/inject: enabled
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

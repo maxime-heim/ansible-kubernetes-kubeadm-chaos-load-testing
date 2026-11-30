@@ -1,0 +1,17 @@
+# Read by Argo CD (second source of gitops/apps/k6-operator.yaml), which runs kustomize when
+# it finds this file.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  # Official dashboard "k6 Prometheus", grafana.com ID 19665 revision 3, unchanged. Loaded
+  # by the sidecar of the Grafana of kube-prometheus-stack, which watches this label.
+  - name: k6-dashboard
+    namespace: k6-operator-system
+    files:
+      - dashboards/k6-prometheus.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+generatorOptions:
+  # Stable names: Argo CD would otherwise leave the old ConfigMaps, without prune
+  disableNameSuffixHash: true

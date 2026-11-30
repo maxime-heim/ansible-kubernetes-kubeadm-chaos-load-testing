@@ -1,0 +1,62 @@
+# Template of the TestRuns, filled in by "make load-run": __SCENARIO__ (smoke, load, stress,
+# soak), __TESTID__ (unique per run, the "testid" label of the metrics in Grafana) and
+# __K6_ARGS__ (extra arguments of k6, e.g. "-e VUS=30" for the variables of the scripts).
+apiVersion: k6.io/v1alpha1
+kind: TestRun
+metadata:
+  name: __SCENARIO__
+  namespace: load-testing
+spec:
+  # A single runner: one k6 process is enough for this cluster, and the summary at the end
+  # of its logs then covers the whole test
+  parallelism: 1
+  script:
+    configMap:
+      name: k6-scripts
+      file: __SCENARIO__.js
+  # The metrics go to the Prometheus of kube-prometheus-stack, as they are measured
+  arguments: -o experimental-prometheus-rw --tag testid=__TESTID__ __K6_ARGS__
+  # The initializer (k6 inspect of the script) and the runner run on the control planes,
+  # never on the workers that host PetClinic: k6 would take CPU from the pods it measures.
+  # The control planes have 2 CPU each, mostly free: k6 is limited to one of them.
+  initializer:
+    image: grafana/k6:2.4.0
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+  starter:
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+  runner:
+    image: grafana/k6:2.4.0
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    env:
+      - name: K6_PROMETHEUS_RW_SERVER_URL
+        value: http://kube-prometheus-stack-prometheus.monitoring.svc:9090/api/v1/write
+      # The statistics read by the k6 dashboard (k6_http_req_duration_p95...)
+      - name: K6_PROMETHEUS_RW_TREND_STATS
+        value: p(95),p(99),min,max,avg
+      - name: K6_PROMETHEUS_RW_PUSH_INTERVAL
+        value: 5s
+      # Not the colored progress bars: they fill the logs of the pod
+      - name: K6_NO_COLOR
+        value: "true"

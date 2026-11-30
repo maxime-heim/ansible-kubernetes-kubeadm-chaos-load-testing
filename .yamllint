@@ -1,0 +1,7 @@
+# Conventions of this repository: comments wrapped around 90 characters, and no "---" at
+# the top of single-document files.
+extends: default
+rules:
+  line-length:
+    max: 100
+  document-start: disable

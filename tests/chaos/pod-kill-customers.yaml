@@ -1,0 +1,20 @@
+# Kills one of the 2 pods of customers-service, without grace period (a crash, a lost node).
+#
+# Hypothesis: the second pod takes the traffic; the error rate seen by k6 stays under 1 %.
+# Steady state: smoke or soak thresholds met (p95 < 800 ms, errors < 1 %).
+# Watch: the Eureka cache of the gateway (up to 95 s) still sends requests to the dead
+#   pod until it expires: errors are possible although a replica is up.
+# Observed result: see the table of README.md ("Load & chaos testing").
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: pod-kill-customers
+  namespace: petclinic
+spec:
+  action: pod-kill
+  mode: one
+  gracePeriod: 0
+  selector:
+    namespaces: [petclinic]
+    labelSelectors:
+      app.kubernetes.io/component: customers-service

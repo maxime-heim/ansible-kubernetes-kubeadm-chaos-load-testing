@@ -1,0 +1,33 @@
+# Adds 200 ms (+/- 50 ms) to every packet sent by MySQL, for 3 minutes: a slow database.
+#
+# Injected on the MySQL side, without "target": the services reach MySQL through its
+# Service, whose ClusterIP kube-proxy only translates into the IP of the pod once the
+# packet has left the client pod. A filter on the IP of the MySQL pod, set in the client
+# pods, would never match (see README.md, "NetworkChaos and Cilium"). The answers of
+# MySQL, on the other hand, go straight to the IPs of the client pods.
+#
+# Hypothesis: the latency of the routes that read the database grows by at least 200 ms
+#   per query, with no error: the services wait, they do not fail. /api/vet/vets is
+#   cached by vets-service (@Cacheable) and does not change.
+#   The cache part turned out wrong: it needs the Spring profile "production", which the
+#   chart replaces (SPRING_PROFILES_ACTIVE=docker,mysql). /vets reads MySQL too.
+# Steady state: p95 < 800 ms before and after the experiment.
+# Observed result: see the table of README.md ("Load & chaos testing").
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-delay-mysql
+  namespace: petclinic
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces: [petclinic]
+    labelSelectors:
+      app.kubernetes.io/component: mysql
+  direction: to
+  delay:
+    latency: 200ms
+    jitter: 50ms
+    correlation: "25"
+  duration: 3m

@@ -21,7 +21,12 @@ resource "proxmox_virtual_environment_vm" "control_plane" {
 
   boot_order = ["scsi0"]
 
-  cpu { cores = var.control_plan__cpu_number }
+  cpu {
+    cores = var.control_plan__cpu_number
+    # Not qemu64, the default: MySQL 8.4 (PetClinic) needs x86-64-v2. Portable
+    # between the Proxmox nodes, unlike "host".
+    type = "x86-64-v2-AES"
+  }
   memory { dedicated = var.control_plan_memory_size }
 
   agent { enabled = true }
@@ -69,7 +74,12 @@ resource "proxmox_virtual_environment_vm" "workers" {
 
   boot_order = ["scsi0"]
 
-  cpu { cores = var.worker_cpu_number }
+  cpu {
+    cores = var.worker_cpu_number
+    # Not qemu64, the default: MySQL 8.4 (PetClinic) needs x86-64-v2. Portable
+    # between the Proxmox nodes, unlike "host".
+    type = "x86-64-v2-AES"
+  }
   memory { dedicated = var.worker_memory_size }
 
   agent { enabled = true }

@@ -1,0 +1,26 @@
+# Read by Argo CD (second source of gitops/apps/petclinic.yaml), which runs kustomize when
+# it finds this file: the dashboards stay plain JSON files, easier to diff and to import.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: petclinic
+resources:
+  - podmonitor.yaml
+configMapGenerator:
+  # Loaded by the sidecar of the Grafana of kube-prometheus-stack, which watches every
+  # namespace for this label. From files/grafana/ of the PetClinic chart.
+  - name: petclinic-dashboard
+    files:
+      - dashboards/petclinic.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+  # Dashboard of the demo: k6, PetClinic and the periods of Chaos Mesh on one screen
+  - name: load-and-chaos-dashboard
+    files:
+      - dashboards/load-and-chaos.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+generatorOptions:
+  # Stable names: Argo CD would otherwise leave the old ConfigMaps, without prune
+  disableNameSuffixHash: true
