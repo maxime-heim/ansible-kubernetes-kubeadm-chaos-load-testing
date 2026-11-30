@@ -18,11 +18,12 @@ ANSIBLE := cd $(ANSIBLE_DIR) &&
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up init fmt validate plan apply output destroy galaxy syntax ping wait deploy
+.PHONY: petclinic-secret
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} \
 		/^##@ / {printf "\n%s\n", substr($$0, 5)} \
-		/^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(firstword $(MAKEFILE_LIST))
+		/^[a-z-]+:.*## / {printf "  %-17s %s\n", $$1, $$2}' $(firstword $(MAKEFILE_LIST))
 
 ##@ Full workflow
 
@@ -74,3 +75,15 @@ wait: ## Wait until the nodes accept connections (5 min max)
 
 deploy: ## Run site.yml (kubeadm cluster + addons)
 	$(ANSIBLE) ansible-playbook site.yml $(ANSIBLE_ARGS)
+
+##@ Tests
+
+petclinic-secret: ## Create the MySQL passwords of PetClinic, once, before its first sync
+	@kubectl create namespace petclinic --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+	@if kubectl get secret petclinic-mysql -n petclinic >/dev/null 2>&1; then \
+		echo "Secret petclinic-mysql already exists: kept (MySQL keeps the passwords of its volume)"; \
+	else \
+		kubectl create secret generic petclinic-mysql -n petclinic \
+			--from-literal=password="$$(openssl rand -hex 16)" \
+			--from-literal=root-password="$$(openssl rand -hex 16)"; \
+	fi

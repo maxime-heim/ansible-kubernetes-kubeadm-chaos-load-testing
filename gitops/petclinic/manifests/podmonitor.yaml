@@ -1,0 +1,22 @@
+# Scrapes every pod of PetClinic, one by one. The chart's own Prometheus scrapes the
+# headless Services instead: kube-prometheus-stack does it with this PodMonitor.
+# config-server has no actuator, hence no "management" port: it is not scraped.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: petclinic
+  namespace: petclinic
+  labels:
+    # podMonitorSelector of kube-prometheus-stack
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: petclinic
+  # Lets the dashboards group the series by service
+  podTargetLabels:
+    - app.kubernetes.io/component
+  podMetricsEndpoints:
+    - port: management
+      path: /actuator/prometheus
+      interval: 15s
