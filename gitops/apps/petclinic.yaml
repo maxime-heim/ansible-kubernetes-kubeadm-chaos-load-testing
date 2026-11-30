@@ -32,6 +32,11 @@ spec:
     server: https://kubernetes.default.svc
     namespace: petclinic
   syncPolicy:
+    # Chaos Mesh only injects faults in the namespaces that carry this annotation
+    # (controllerManager.enableFilterNamespace in gitops/chaos-mesh/values.yaml).
+    managedNamespaceMetadata:
+      annotations:
+        chaos-mesh.org/inject: enabled
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true

@@ -1,0 +1,19 @@
+# Metrics of the controller, among them chaos_controller_manager_chaos_experiments
+# (namespace, kind, phase): the periods of chaos on the dashboard of the demo.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: chaos-controller-manager
+  namespace: chaos-mesh
+  labels:
+    # podMonitorSelector of kube-prometheus-stack
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: controller-manager
+      app.kubernetes.io/instance: chaos-mesh
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
