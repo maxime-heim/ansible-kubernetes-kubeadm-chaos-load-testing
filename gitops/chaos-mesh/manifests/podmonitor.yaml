@@ -17,3 +17,6 @@ spec:
     - port: http
       path: /metrics
       interval: 15s
+      # The metrics carry the namespace of the experiment (petclinic): without it,
+      # Prometheus would replace it with the one of the controller (chaos-mesh)
+      honorLabels: true
