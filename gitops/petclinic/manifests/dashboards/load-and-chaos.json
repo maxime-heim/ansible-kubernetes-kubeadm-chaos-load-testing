@@ -376,7 +376,7 @@
     {
       "type": "timeseries",
       "title": "5xx per second, at the gateway and per service",
-      "description": "A 503 of the gateway in a few ms means that it found no instance of the service: Eureka, or its own cache, had none.",
+      "description": "A 503 of the gateway in a few ms means that it did not call the service: it found no instance of it, or defaultCircuitBreaker is open (see the panel \"Circuit breakers of the gateway\").",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -623,7 +623,7 @@
     {
       "type": "timeseries",
       "title": "Circuit breakers of the gateway",
-      "description": "0 closed (calls go through), 1 half open (a few calls test the service), 2 open (the fallback answers at once). getOwnerDetails protects the owner details from visits-service: it opens during network-partition-gateway-visits.",
+      "description": "0 closed (calls go through), 1 half open (a few calls test the service), 2 open (the fallback answers at once, with a 503). getOwnerDetails protects the owner details from visits-service: it opens during network-partition-gateway-visits. defaultCircuitBreaker is shared by every route of the gateway: once open, vets and visits answer 503 too, although only customers fails (network-delay-mysql, stress).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
