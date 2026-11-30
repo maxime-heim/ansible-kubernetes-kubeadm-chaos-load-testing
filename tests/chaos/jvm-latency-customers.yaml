@@ -1,0 +1,26 @@
+# Adds 1 s to OwnerResource.findOwner in the JVMs of customers-service, for 3 minutes,
+# with a Byteman agent attached to the running JVM (the images are built on a JDK,
+# eclipse-temurin:17, which can attach it).
+#
+# Hypothesis: GET /api/customer/owners/{id} and the owner details of the gateway take
+#   more than 1 s; the other routes of customers-service do not change. Unlike a network
+#   delay, a single method is slowed: the fault is inside the application.
+# Steady state: p95 < 800 ms before and after the experiment.
+# Observed result: see the table of README.md ("Load & chaos testing").
+apiVersion: chaos-mesh.org/v1alpha1
+kind: JVMChaos
+metadata:
+  name: jvm-latency-customers
+  namespace: petclinic
+spec:
+  action: latency
+  mode: all
+  selector:
+    namespaces: [petclinic]
+    labelSelectors:
+      app.kubernetes.io/component: customers-service
+  class: org.springframework.samples.petclinic.customers.web.OwnerResource
+  method: findOwner
+  # Milliseconds
+  latency: 1000
+  duration: 3m

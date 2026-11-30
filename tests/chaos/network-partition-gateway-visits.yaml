@@ -1,0 +1,28 @@
+# Cuts the network between api-gateway and visits-service, for 2 minutes.
+#
+# Hypothesis: the routes of visits-service fail (/api/visit/**), but the owner details
+#   (/api/gateway/owners/{id}) still answer 200: the circuit breaker of the gateway
+#   ("getOwnerDetails") replaces the visits with an empty list. The k6 check "the new
+#   visit is in the owner details" fails: degraded, not down.
+# Steady state: smoke or soak thresholds met once the partition is removed.
+# Observed result: see the table of README.md ("Load & chaos testing").
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-partition-gateway-visits
+  namespace: petclinic
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces: [petclinic]
+    labelSelectors:
+      app.kubernetes.io/component: api-gateway
+  direction: both
+  target:
+    mode: all
+    selector:
+      namespaces: [petclinic]
+      labelSelectors:
+        app.kubernetes.io/component: visits-service
+  duration: 2m

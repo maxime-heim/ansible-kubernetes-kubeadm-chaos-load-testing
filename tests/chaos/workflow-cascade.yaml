@@ -1,0 +1,67 @@
+# Chains several faults, as a real incident would: a crashed pod, then a slow database,
+# then a CPU-hungry neighbour, with a pause between them to see the recovery.
+#
+# Hypothesis: each fault has the effect of its own experiment, and PetClinic recovers
+#   between them: the latency and the errors come back to the steady state during each
+#   pause. Takes about 9 minutes: run it under "make load-run SCENARIO=soak".
+# Steady state: soak thresholds met during the pauses.
+# Observed result: see the table of README.md ("Load & chaos testing").
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Workflow
+metadata:
+  name: workflow-cascade
+  namespace: petclinic
+spec:
+  entry: cascade
+  templates:
+    - name: cascade
+      templateType: Serial
+      deadline: 15m
+      children:
+        - kill-customers
+        - pause
+        - slow-mysql
+        - pause
+        - stress-customers
+    - name: pause
+      templateType: Suspend
+      deadline: 90s
+    - name: kill-customers
+      templateType: PodChaos
+      deadline: 30s
+      podChaos:
+        action: pod-kill
+        mode: one
+        gracePeriod: 0
+        selector:
+          namespaces: [petclinic]
+          labelSelectors:
+            app.kubernetes.io/component: customers-service
+    - name: slow-mysql
+      templateType: NetworkChaos
+      deadline: 2m
+      networkChaos:
+        # On the MySQL side, as in network-delay-mysql.yaml
+        action: delay
+        mode: all
+        selector:
+          namespaces: [petclinic]
+          labelSelectors:
+            app.kubernetes.io/component: mysql
+        direction: to
+        delay:
+          latency: 200ms
+          jitter: 50ms
+    - name: stress-customers
+      templateType: StressChaos
+      deadline: 2m
+      stressChaos:
+        mode: all
+        selector:
+          namespaces: [petclinic]
+          labelSelectors:
+            app.kubernetes.io/component: customers-service
+        stressors:
+          cpu:
+            workers: 2
+            load: 100

@@ -1,0 +1,23 @@
+# Burns 2 CPU in each pod of customers-service, for 3 minutes. The pods have no CPU limit
+# (see the PetClinic chart): the stress takes the CPU of the node, a noisy neighbour.
+#
+# Hypothesis: the latency of customers-service grows (p95 above 800 ms under load), and
+#   the other pods of the same workers slow down too; no error.
+# Steady state: p95 < 800 ms before and after the experiment.
+# Observed result: see the table of README.md ("Load & chaos testing").
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: stress-cpu-customers
+  namespace: petclinic
+spec:
+  mode: all
+  selector:
+    namespaces: [petclinic]
+    labelSelectors:
+      app.kubernetes.io/component: customers-service
+  stressors:
+    cpu:
+      workers: 2
+      load: 100
+  duration: 3m

@@ -1,0 +1,21 @@
+# Kills the only pod of discovery-server (Eureka), which the chart does not replicate.
+#
+# Hypothesis: the gateway and the services keep their cached registry: the requests keep
+#   succeeding while Eureka restarts (1 to 2 minutes for the JVM), with no error.
+# Steady state: smoke or soak thresholds met (p95 < 800 ms, errors < 1 %).
+# Watch: a pod that starts or moves during the outage cannot register: combined with
+#   pod-kill-customers, the gateway would only know the dead pod.
+# Observed result: see the table of README.md ("Load & chaos testing").
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: pod-kill-discovery-server
+  namespace: petclinic
+spec:
+  action: pod-kill
+  mode: one
+  gracePeriod: 0
+  selector:
+    namespaces: [petclinic]
+    labelSelectors:
+      app.kubernetes.io/component: discovery-server
