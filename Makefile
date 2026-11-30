@@ -89,7 +89,7 @@ deploy: ## Run site.yml (kubeadm cluster + addons)
 ##@ Tests (SCENARIO=... K6_ARGS="..." EXPERIMENT=...)
 
 # The kinds of tests/chaos/
-CHAOS_KINDS := podchaos,networkchaos,stresschaos,jvmchaos,workflows.chaos-mesh.org
+CHAOS_KINDS := podchaos,networkchaos,stresschaos,workflows.chaos-mesh.org
 
 petclinic-secret: ## Create the MySQL passwords of PetClinic, once, before its first sync
 	@kubectl create namespace petclinic --dry-run=client -o yaml | kubectl apply -f - >/dev/null

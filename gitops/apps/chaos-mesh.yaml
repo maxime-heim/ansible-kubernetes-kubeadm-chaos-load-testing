@@ -1,4 +1,4 @@
-# Chaos Mesh: injects the faults of tests/chaos/ (pods, network, CPU, JVM) into PetClinic.
+# Chaos Mesh: injects the faults of tests/chaos/ (pods, network, CPU) into PetClinic.
 # Not installed by Ansible: Argo CD is its only owner.
 # Manual sync, without prune nor finalizer: removing this file leaves Chaos Mesh running.
 # Enable "automated" only once the diff is empty or explained.
