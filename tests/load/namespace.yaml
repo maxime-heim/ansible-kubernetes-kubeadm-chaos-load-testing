@@ -1,0 +1,6 @@
+# The TestRuns and their pods. Separate from petclinic: the chaos experiments target the
+# petclinic namespace only, never the load generator.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: load-testing

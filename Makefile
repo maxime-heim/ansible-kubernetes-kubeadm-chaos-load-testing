@@ -3,12 +3,17 @@
 # Extra options:
 #   make apply TF_ARGS="-auto-approve"
 #   make deploy ANSIBLE_ARGS="-v"
+#   make load-run SCENARIO=load K6_ARGS="-e VUS=30"
 
 TF_DIR      := terraform
 ANSIBLE_DIR := ansible
 
 TF_ARGS      ?=
 ANSIBLE_ARGS ?=
+
+# Load and chaos tests (tests/)
+SCENARIO   ?= smoke
+K6_ARGS    ?=
 
 MAKEFLAGS += --no-print-directory
 
@@ -18,7 +23,7 @@ ANSIBLE := cd $(ANSIBLE_DIR) &&
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up init fmt validate plan apply output destroy galaxy syntax ping wait deploy
-.PHONY: petclinic-secret
+.PHONY: petclinic-secret load-smoke load-run load-clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} \
@@ -76,7 +81,8 @@ wait: ## Wait until the nodes accept connections (5 min max)
 deploy: ## Run site.yml (kubeadm cluster + addons)
 	$(ANSIBLE) ansible-playbook site.yml $(ANSIBLE_ARGS)
 
-##@ Tests
+##@ Tests (SCENARIO=... K6_ARGS="...")
+
 
 petclinic-secret: ## Create the MySQL passwords of PetClinic, once, before its first sync
 	@kubectl create namespace petclinic --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -87,3 +93,12 @@ petclinic-secret: ## Create the MySQL passwords of PetClinic, once, before its f
 			--from-literal=password="$$(openssl rand -hex 16)" \
 			--from-literal=root-password="$$(openssl rand -hex 16)"; \
 	fi
+
+load-smoke: ## Smoke test: 2 users, 1 minute, every journey
+	tests/load/k6.sh run smoke $(K6_ARGS)
+
+load-run: ## Run a load test: SCENARIO=smoke|load|stress|soak, K6_ARGS="-e VAR=..."
+	tests/load/k6.sh run $(SCENARIO) $(K6_ARGS)
+
+load-clean: ## Delete the finished TestRuns and their pods
+	tests/load/k6.sh clean
