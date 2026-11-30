@@ -552,11 +552,149 @@
     },
     {
       "type": "row",
-      "title": "Chaos: what Chaos Mesh injects",
+      "title": "Mechanisms: why it slows down or fails",
       "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 34,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Database connection pools (Hikari)",
+      "description": "Connections in use and requests waiting for one, per service. Each pod has 10 connections: when they are all in use, the requests wait, up to 30 s, then fail. A slow database (network-delay-mysql) shows here first.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (app_kubernetes_io_component) (hikaricp_connections_active{namespace=\"petclinic\"})",
+          "legendFormat": "{{app_kubernetes_io_component}} in use"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "sum by (app_kubernetes_io_component) (hikaricp_connections_pending{namespace=\"petclinic\"})",
+          "legendFormat": "{{app_kubernetes_io_component}} waiting"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Circuit breakers of the gateway",
+      "description": "0 closed (calls go through), 1 half open (a few calls test the service), 2 open (the fallback answers at once). getOwnerDetails protects the owner details from visits-service: it opens during network-partition-gateway-visits.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "max": 2,
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "closed"
+                },
+                "1": {
+                  "text": "half open"
+                },
+                "2": {
+                  "text": "open"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (name, pod) (resilience4j_circuitbreaker_state{namespace=\"petclinic\", state=\"half_open\"}) + 2 * sum by (name, pod) (resilience4j_circuitbreaker_state{namespace=\"petclinic\", state=\"open\"})",
+          "legendFormat": "{{name}} {{pod}}"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Chaos: what Chaos Mesh injects",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 43,
         "w": 24,
         "h": 1
       },
@@ -572,7 +710,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 44,
         "w": 24,
         "h": 6
       },
